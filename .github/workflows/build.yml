@@ -18,11 +18,28 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null 2>&1 || true
           "$SDKM" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lazycapture.jks"
+            echo "keystore restored"
+          else
+            echo "no keystore secret, falling back to debug signing"
+          fi
+
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
 
-      - run: gradle assembleDebug --no-daemon
+      - name: Build debug APK
+        env:
+          KEYSTORE_FILE: ${{ runner.temp }}/lazycapture.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleDebug --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:

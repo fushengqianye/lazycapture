@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// 固定签名：CI 上由 workflow 把 keystore 解码到 $RUNNER_TEMP 并通过环境变量传入，
+// 本地没有这些变量时自动回退到默认 debug 签名，不会构建失败。
+val keystorePath = System.getenv("KEYSTORE_FILE")
+val fixedSigningReady = !keystorePath.isNullOrBlank() && file(keystorePath).exists()
+
 android {
     namespace = "com.example.lazycapture"
     compileSdk = 34
@@ -11,8 +16,29 @@ android {
         applicationId = "com.example.lazycapture"
         minSdk = 28
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
+    }
+
+    signingConfigs {
+        if (fixedSigningReady) {
+            create("fixed") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            if (fixedSigningReady) signingConfig = signingConfigs.getByName("fixed")
+        }
+        getByName("release") {
+            isMinifyEnabled = false
+            if (fixedSigningReady) signingConfig = signingConfigs.getByName("fixed")
+        }
     }
 
     compileOptions {

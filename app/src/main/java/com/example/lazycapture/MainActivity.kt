@@ -26,7 +26,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -38,6 +41,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAuto: Button
     private lateinit var btnShare: Button
     private lateinit var btnClear: Button
+    private lateinit var versionView: TextView
+
+    private var updateUrl: String? = null
 
     private var imageCapture: ImageCapture? = null
     private var camera: Camera? = null
@@ -68,6 +74,72 @@ class MainActivity : AppCompatActivity() {
             permLauncher.launch(Manifest.permission.CAMERA)
         }
         updateStatus("准备中")
+        checkUpdate(manual = false)
+    }
+
+    /** 去 GitHub 查最新 Release；tag 形如 v1.2，与本机 versionName 比较。 */
+    private fun checkUpdate(manual: Boolean) {
+        Thread {
+            val latest = runCatching { fetchLatestRelease() }.getOrNull()
+            runOnUiThread {
+                val current = BuildConfig.VERSION_NAME
+                if (latest == null) {
+                    versionView.text = "v$current · 检查失败，点此重试"
+                    if (manual) updateStatus("检查更新失败（网络或上游无 Release）")
+                    return@runOnUiThread
+                }
+                if (isNewer(latest.first, current)) {
+                    updateUrl = latest.second
+                    versionView.text = "↑ 发现新版本 v${latest.first}，点此下载"
+                    updateStatus("有新版本可用")
+                } else {
+                    updateUrl = null
+                    versionView.text = "v$current · 已是最新"
+                    if (manual) updateStatus("已是最新版本")
+                }
+            }
+        }.start()
+    }
+
+    private fun fetchLatestRelease(): Pair<String, String> {
+        val conn = URL("https://api.github.com/repos/fushengqianye/lazycapture/releases/latest")
+            .openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 8000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        conn.setRequestProperty("User-Agent", "lazycapture")
+        try {
+            if (conn.responseCode != 200) error("HTTP ${conn.responseCode}")
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val obj = JSONObject(body)
+            val tag = obj.getString("tag_name").removePrefix("v").trim()
+            if (tag.isEmpty()) error("empty tag")
+            return tag to obj.optString("html_url")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 逐段比较 1.2.3 这样的版本号，a 比 b 新则返回 true。 */
+    private fun isNewer(a: String, b: String): Boolean {
+        val pa = a.split(".").map { it.toIntOrNull() ?: 0 }
+        val pb = b.split(".").map { it.toIntOrNull() ?: 0 }
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val x = pa.getOrElse(i) { 0 }
+            val y = pb.getOrElse(i) { 0 }
+            if (x != y) return x > y
+        }
+        return false
+    }
+
+    private fun openUpdatePage(url: String) {
+        if (url.isBlank()) {
+            updateStatus("下载地址为空")
+            return
+        }
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure { updateStatus("打不开下载页：${it.message}") }
     }
 
     private fun buildUi(): ViewGroup {
@@ -116,6 +188,24 @@ class MainActivity : AppCompatActivity() {
             )
         }
         root.addView(row)
+
+        versionView = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 12f
+            setPadding(8, 6, 8, 6)
+            setTextColor(Color.GRAY)
+            text = "v${BuildConfig.VERSION_NAME} · 点此检查更新"
+            setOnClickListener {
+                val url = updateUrl
+                if (url != null) {
+                    openUpdatePage(url)
+                } else {
+                    updateStatus("正在检查更新…")
+                    checkUpdate(manual = true)
+                }
+            }
+        }
+        root.addView(versionView)
         return root
     }
 
