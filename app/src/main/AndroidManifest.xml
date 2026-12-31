@@ -8,7 +8,7 @@
     <application
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="懒人拍题"
+        android:label="懒人拍照"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar">
 
         <activity

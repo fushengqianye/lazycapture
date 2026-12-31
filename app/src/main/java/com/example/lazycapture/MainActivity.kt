@@ -359,14 +359,11 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = "image/jpeg"
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-            putExtra(
-                Intent.EXTRA_TEXT,
-                "请帮我整理这些数学/物理题：按题号整理，给出解题思路和答案。"
-            )
+            // 不带任何附带文字，文案由用户在目标 App 里自己写
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
 
-        startActivity(Intent.createChooser(intent, "发送给AI整理"))
+        startActivity(Intent.createChooser(intent, "发送图片"))
         // 分享出去后，等用户回到本 App 时自动清理这批图片（临期可撤销）
         pendingAutoClear = true
     }
