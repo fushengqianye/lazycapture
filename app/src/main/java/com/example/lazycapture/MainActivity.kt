@@ -45,6 +45,9 @@ class MainActivity : AppCompatActivity() {
 
     private var updateUrl: String? = null
 
+    private var pendingAutoClear = false
+    private var clearTick: Runnable? = null
+
     private var imageCapture: ImageCapture? = null
     private var camera: Camera? = null
     private val executor = Executors.newSingleThreadExecutor()
@@ -75,6 +78,15 @@ class MainActivity : AppCompatActivity() {
         }
         updateStatus("准备中")
         checkUpdate(manual = false)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // 从分享目标 App 回来时，自动清理刚发出去的这批图
+        if (pendingAutoClear) {
+            pendingAutoClear = false
+            startAutoClearCountdown()
+        }
     }
 
     /** 去 GitHub 查最新 Release；tag 形如 v1.2，与本机 versionName 比较。 */
@@ -245,6 +257,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun takeShot() {
+        if (clearTick != null) cancelAutoClear(quiet = true)
         val cap = imageCapture
         if (cap == null) {
             updateStatus("摄像头还没准备好")
@@ -329,13 +342,56 @@ class MainActivity : AppCompatActivity() {
         }
 
         startActivity(Intent.createChooser(intent, "发送给AI整理"))
+        // 分享出去后，等用户回到本 App 时自动清理这批图片（临期可撤销）
+        pendingAutoClear = true
     }
 
     private fun clearBatch() {
+        cancelAutoClear()
         stopAuto()
         batchDir.listFiles()?.forEach { it.delete() }
         lastSaved = null
         updateStatus("已清空")
+    }
+
+    /** 分享完成后回到界面：倒计时 5 秒自动清理，期间点状态栏可撤销。 */
+    private fun startAutoClearCountdown() {
+        if (countFiles() == 0) {
+            updateStatus("已发送")
+            return
+        }
+        var left = 5
+        val tick = object : Runnable {
+            override fun run() {
+                if (left > 0) {
+                    statusView.text = "已发送，$left 秒后自动清理（点这里保留）"
+                    left--
+                    handler.postDelayed(this, 1000)
+                } else {
+                    clearTick = null
+                    clearBatchSilently()
+                    updateStatus("已发送，图片已自动清理")
+                }
+            }
+        }
+        clearTick = tick
+        statusView.setOnClickListener { cancelAutoClear() }
+        handler.post(tick)
+    }
+
+    private fun cancelAutoClear(quiet: Boolean = false) {
+        clearTick?.let { handler.removeCallbacks(it) }
+        clearTick = null
+        statusView.setOnClickListener(null)
+        if (!quiet && countFiles() > 0) updateStatus("已保留图片，用完点「清空」")
+    }
+
+    private fun clearBatchSilently() {
+        stopAuto()
+        batchDir.listFiles()?.forEach { it.delete() }
+        lastSaved = null
+        clearTick = null
+        statusView.setOnClickListener(null)
     }
 
     private fun countFiles(): Int =
