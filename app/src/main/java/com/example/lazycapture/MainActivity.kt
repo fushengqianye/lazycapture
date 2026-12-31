@@ -1,13 +1,18 @@
 package com.example.lazycapture
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.RectF
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -26,12 +31,18 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import android.provider.MediaStore
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
 
@@ -41,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnAuto: Button
     private lateinit var btnShare: Button
     private lateinit var btnClear: Button
+    private lateinit var btnPdf: Button
     private lateinit var versionView: TextView
 
     private var updateUrl: String? = null
@@ -193,13 +205,26 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { clearBatch() }
         }
 
-        listOf(btnShot, btnAuto, btnShare, btnClear).forEach {
+        btnPdf = Button(this).apply {
+            text = "导出PDF"
+            setOnClickListener { exportPdf() }
+        }
+
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf(btnShot, btnAuto).forEach {
             row.addView(
                 it,
                 LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             )
         }
+        listOf(btnShare, btnPdf, btnClear).forEach {
+            row2.addView(
+                it,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
         root.addView(row)
+        root.addView(row2)
 
         versionView = TextView(this).apply {
             gravity = Gravity.CENTER
@@ -344,6 +369,113 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent.createChooser(intent, "发送给AI整理"))
         // 分享出去后，等用户回到本 App 时自动清理这批图片（临期可撤销）
         pendingAutoClear = true
+    }
+
+    /** 把整批图片按顺序排成 A4 多页 PDF，存一份到「下载」，并直接弹出分享。 */
+    private fun exportPdf() {
+        val files = batchDir.listFiles()
+            ?.filter { it.extension.equals("jpg", true) }
+            ?.sortedBy { it.name }
+            ?: emptyList()
+        if (files.isEmpty()) {
+            updateStatus("还没有图片")
+            return
+        }
+        updateStatus("正在生成 PDF…")
+        Thread {
+            val result = runCatching { buildPdf(files) }
+            runOnUiThread {
+                result.onSuccess { (file, pages) ->
+                    updateStatus("已导出 PDF（${pages} 页）")
+                    sharePdf(file)
+                }.onFailure {
+                    updateStatus("导出失败：${it.message}")
+                }
+            }
+        }.start()
+    }
+
+    private fun buildPdf(files: List<File>): Pair<File, Int> {
+        val pageW = 595
+        val pageH = 842
+        val margin = 18f
+        val doc = PdfDocument()
+        var pages = 0
+        try {
+            files.forEach { f ->
+                val bmp = decodeForPdf(f) ?: return@forEach
+                val page = doc.startPage(
+                    PdfDocument.PageInfo.Builder(pageW, pageH, pages + 1).create()
+                )
+                val canvas = page.canvas
+                canvas.drawColor(Color.WHITE)
+                val maxW = pageW - margin * 2
+                val maxH = pageH - margin * 2
+                val scale = min(maxW / bmp.width.toFloat(), maxH / bmp.height.toFloat())
+                val w = bmp.width * scale
+                val h = bmp.height * scale
+                val left = (pageW - w) / 2f
+                val top = (pageH - h) / 2f
+                canvas.drawBitmap(bmp, null, RectF(left, top, left + w, top + h), null)
+                bmp.recycle()
+                doc.finishPage(page)
+                pages++
+            }
+            if (pages == 0) error("图片解码失败")
+
+            val dir = File(filesDir, "exports").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val out = File(dir, "lazycapture_$stamp.pdf")
+            FileOutputStream(out).use { doc.writeTo(it) }
+
+            // 顺手存一份到公共「下载」目录，方便在文件管理里找到
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.MediaColumns.DISPLAY_NAME, out.name)
+                        put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
+                        put(
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            Environment.DIRECTORY_DOWNLOADS + "/lazycapture"
+                        )
+                    }
+                    val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    uri?.let { u ->
+                        contentResolver.openOutputStream(u)?.use { os ->
+                            out.inputStream().use { is_ -> is_.copyTo(os) }
+                        }
+                    }
+                }
+            }
+            return out to pages
+        } finally {
+            doc.close()
+        }
+    }
+
+    /** PDF 用图：长边压到 2000px 左右，A4 打印够清晰又不占内存。 */
+    private fun decodeForPdf(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= 2000 || bounds.outHeight / (sample * 2) >= 2000) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    private fun sharePdf(file: File) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(intent, "导出 PDF"))
+        }.onFailure { updateStatus("分享 PDF 失败：${it.message}") }
     }
 
     private fun clearBatch() {
