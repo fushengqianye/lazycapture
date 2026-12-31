@@ -31,6 +31,10 @@ android {
         }
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         getByName("debug") {
             if (fixedSigningReady) signingConfig = signingConfigs.getByName("fixed")
