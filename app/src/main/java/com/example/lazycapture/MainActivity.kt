@@ -43,6 +43,11 @@ import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** 导出 PDF 的文件名前缀，后面自动接时间戳：形如 "#D6ECF0 214, 236, 240-20270101-101530.pdf" */
+        private const val PDF_NAME_PREFIX = "#D6ECF0 214, 236, 240-"
+    }
+
     private lateinit var previewView: PreviewView
     private lateinit var statusView: TextView
     private lateinit var btnShot: Button
@@ -342,7 +347,7 @@ class MainActivity : AppCompatActivity() {
 
             val dir = File(filesDir, "exports").apply { mkdirs() }
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val out = File(dir, "lazycapture_$stamp.pdf")
+            val out = File(dir, "$PDF_NAME_PREFIX$stamp.pdf")
             FileOutputStream(out).use { doc.writeTo(it) }
 
             // 顺手存一份到公共「下载」目录，方便在文件管理里找到
