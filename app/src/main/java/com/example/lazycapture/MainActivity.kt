@@ -442,7 +442,7 @@ class MainActivity : AppCompatActivity() {
             val base = (y / bs) * gw
             for (x in 0 until w) {
                 val k = base + x / bs
-                sum[k] += v[y * w + x]
+                sum[k] = sum[k] + v[y * w + x].toLong()
                 cnt[k]++
             }
         }
