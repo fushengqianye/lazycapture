@@ -39,6 +39,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
@@ -303,12 +304,12 @@ class MainActivity : AppCompatActivity() {
             updateStatus("还没有图片")
             return
         }
-        updateStatus("正在生成 PDF…")
+        updateStatus("正在生成黑白文档 PDF…")
         Thread {
             val result = runCatching { buildPdf(files) }
             runOnUiThread {
                 result.onSuccess { (file, pages) ->
-                    updateStatus("已导出 PDF（${pages} 页）")
+                    updateStatus("已导出黑白文档 PDF（${pages} 页）")
                     sharePdf(file)
                 }.onFailure {
                     updateStatus("导出失败：${it.message}")
@@ -325,7 +326,9 @@ class MainActivity : AppCompatActivity() {
         var pages = 0
         try {
             files.forEach { f ->
-                val bmp = decodeForPdf(f) ?: return@forEach
+                val raw = decodeForPdf(f) ?: return@forEach
+                val bmp = toDocumentBitmap(raw)
+                if (bmp !== raw) raw.recycle()
                 val page = doc.startPage(
                     PdfDocument.PageInfo.Builder(pageW, pageH, pages + 1).create()
                 )
@@ -386,6 +389,81 @@ class MainActivity : AppCompatActivity() {
         }
         val opts = BitmapFactory.Options().apply { inSampleSize = sample }
         return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    /**
+     * 把照片处理成「扫描文档」样式：纸变纯白、字变纯黑，阴影和光照不均被抹平。
+     * 做法：先灰度化；再把图切成约 1/24 边长的小方块，算出每块"本来是白的"亮度；
+     * 每像素亮度除以它自己的背景亮度（阴影就被除掉）；最后跟本块平均亮度×0.8 比，
+     * 压成纯黑白。太暗的块（明显不是纸）直接留白，避免把噪点放大成黑斑。
+     */
+    private fun toDocumentBitmap(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        val n = w * h
+        val gray = IntArray(n)
+        src.getPixels(gray, 0, w, 0, 0, w, h)
+        for (i in 0 until n) {
+            val c = gray[i]
+            gray[i] = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+        }
+        val bs = max(8, min(w, h) / 24)
+        val gw = (w + bs - 1) / bs
+        val gh = (h + bs - 1) / bs
+        val bgGrid = blockMean(gray, w, h, bs, gw, gh)
+        val norm = IntArray(n)
+        val bright = BooleanArray(n)
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                val bg = sampleGrid(bgGrid, gw, gh, bs, x, y)
+                bright[i] = bg >= 45f
+                norm[i] = (gray[i] * 255f / max(bg, 1f) + 0.5f).toInt().coerceIn(0, 255)
+            }
+        }
+        val meanGrid = blockMean(norm, w, h, bs, gw, gh)
+        // 结果直接写回 gray（此时灰度图已用完），省一块内存
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val i = y * w + x
+                val thr = (sampleGrid(meanGrid, gw, gh, bs, x, y) * 0.80f).coerceIn(110f, 205f)
+                gray[i] = if (bright[i] && norm[i] < thr) Color.BLACK else Color.WHITE
+            }
+        }
+        val dst = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        dst.setPixels(gray, 0, w, 0, 0, w, h)
+        return dst
+    }
+
+    private fun blockMean(v: IntArray, w: Int, h: Int, bs: Int, gw: Int, gh: Int): FloatArray {
+        val sum = LongArray(gw * gh)
+        val cnt = IntArray(gw * gh)
+        for (y in 0 until h) {
+            val base = (y / bs) * gw
+            for (x in 0 until w) {
+                val k = base + x / bs
+                sum[k] += v[y * w + x]
+                cnt[k]++
+            }
+        }
+        val g = FloatArray(gw * gh)
+        for (k in g.indices) g[k] = if (cnt[k] == 0) 0f else sum[k].toFloat() / cnt[k]
+        return g
+    }
+
+    /** 在粗网格上做双线性插值取值，避免小块之间出现明显的方块接缝。 */
+    private fun sampleGrid(grid: FloatArray, gw: Int, gh: Int, bs: Int, x: Int, y: Int): Float {
+        val fx = ((x + 0.5f) / bs - 0.5f).coerceIn(0f, gw - 1f)
+        val fy = ((y + 0.5f) / bs - 0.5f).coerceIn(0f, gh - 1f)
+        val x0 = fx.toInt()
+        val y0 = fy.toInt()
+        val x1 = min(x0 + 1, gw - 1)
+        val y1 = min(y0 + 1, gh - 1)
+        val tx = fx - x0
+        val ty = fy - y0
+        val a = grid[y0 * gw + x0] * (1 - tx) + grid[y0 * gw + x1] * tx
+        val b = grid[y1 * gw + x0] * (1 - tx) + grid[y1 * gw + x1] * tx
+        return a * (1 - ty) + b * ty
     }
 
     private fun sharePdf(file: File) {
