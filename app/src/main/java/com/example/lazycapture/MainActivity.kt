@@ -1,6 +1,7 @@
 package com.example.lazycapture
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,10 +15,12 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
+import android.text.InputType
 import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,8 +48,8 @@ import kotlin.math.min
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        /** 导出 PDF 的文件名前缀，后面自动接时间戳：形如 "#D6ECF0 214, 236, 240-20270101-101530.pdf" */
-        private const val PDF_NAME_PREFIX = "#D6ECF0 214, 236, 240-"
+        /** 默认 PDF 名字，导出时会自动接上时间戳：形如 "#D6ECF0 214, 236, 240-20270101-101530.pdf" */
+        private const val DEFAULT_PDF_NAME = "#D6ECF0 214, 236, 240"
     }
 
     private lateinit var previewView: PreviewView
@@ -304,9 +307,49 @@ class MainActivity : AppCompatActivity() {
             updateStatus("还没有图片")
             return
         }
+        askPdfName(files)
+    }
+
+    /** 导出前先问名字：可以直接输入，也可以点「使用默认名字」跳过。 */
+    private fun askPdfName(files: List<File>) {
+        val input = EditText(this).apply {
+            hint = "例如：物理作业1"
+            setSingleLine()
+            inputType = InputType.TYPE_CLASS_TEXT
+            setPadding(48, 32, 48, 32)
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("给 PDF 起个名字")
+            .setMessage("后面会自动加上时间，例如「物理作业1-20270101-101530.pdf」")
+            .setView(input)
+            .setPositiveButton("提交", null)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("使用默认名字", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val typed = input.text.toString().trim()
+                dlg.dismiss()
+                startExport(files, if (typed.isEmpty()) DEFAULT_PDF_NAME else safeFileName(typed))
+            }
+            dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                dlg.dismiss()
+                startExport(files, DEFAULT_PDF_NAME)
+            }
+        }
+        dlg.show()
+    }
+
+    /** 用户输入的名字里可能有 / \ : * ? " < > | 这些文件名不允许的字符，统一换成 -。 */
+    private fun safeFileName(raw: String): String {
+        val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|]"), "-").trim().trim('-')
+        return cleaned.ifEmpty { DEFAULT_PDF_NAME }.take(60)
+    }
+
+    private fun startExport(files: List<File>, namePrefix: String) {
         updateStatus("正在生成黑白文档 PDF…")
         Thread {
-            val result = runCatching { buildPdf(files) }
+            val result = runCatching { buildPdf(files, namePrefix) }
             runOnUiThread {
                 result.onSuccess { (file, pages) ->
                     updateStatus("已导出黑白文档 PDF（${pages} 页）")
@@ -318,7 +361,7 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun buildPdf(files: List<File>): Pair<File, Int> {
+    private fun buildPdf(files: List<File>, namePrefix: String): Pair<File, Int> {
         val pageW = 595
         val pageH = 842
         val margin = 18f
@@ -350,7 +393,7 @@ class MainActivity : AppCompatActivity() {
 
             val dir = File(filesDir, "exports").apply { mkdirs() }
             val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val out = File(dir, "$PDF_NAME_PREFIX$stamp.pdf")
+            val out = File(dir, "${namePrefix.trim()}-$stamp.pdf")
             FileOutputStream(out).use { doc.writeTo(it) }
 
             // 顺手存一份到公共「下载」目录，方便在文件管理里找到
