@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
+import android.graphics.Typeface
 import android.text.InputType
 import android.os.Looper
 import android.view.Gravity
@@ -104,6 +105,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
     private fun buildUi(): ViewGroup {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -124,10 +127,15 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(statusView)
 
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
 
         btnShot = Button(this).apply {
             text = "拍一张"
+            textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
             setOnClickListener { takeShot() }
         }
         btnAuto = Button(this).apply {
@@ -149,16 +157,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        listOf(btnShot, btnAuto).forEach {
-            row.addView(
-                it,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            )
+        val shotLp = LinearLayout.LayoutParams(0, dp(96), 1.35f).apply {
+            setMargins(dp(6), dp(6), dp(4), dp(2))
         }
+        row.addView(btnShot, shotLp)
+        row.addView(
+            btnAuto,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                setMargins(dp(4), dp(6), dp(6), dp(2))
+            }
+        )
         listOf(btnShare, btnPdf, btnClear).forEach {
             row2.addView(
                 it,
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    setMargins(dp(4), dp(2), dp(4), dp(6))
+                }
             )
         }
         root.addView(row)
