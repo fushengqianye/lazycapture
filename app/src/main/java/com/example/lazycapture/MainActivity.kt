@@ -110,14 +110,18 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi(): ViewGroup {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        previewView = PreviewView(this)
+        // 取景框留一圈边：不贴着屏幕边，画面也用「完整显示」而不是裁剪填满
+        previewView = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+        }
         root.addView(
             previewView,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            )
+            ).apply { setMargins(dp(12), dp(12), dp(12), dp(6)) }
         )
 
         statusView = TextView(this).apply {
